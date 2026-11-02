@@ -49,6 +49,7 @@ database → one session; a directory → batch. Root shapes:
 | `copilot-vscode` | GitHub Copilot VS Code session JSON (<User>/workspaceStorage/<hash>/chatSessions) |
 | `copilot-cli` | GitHub Copilot CLI session events.jsonl (~/.copilot/session-state/<id>) |
 | `cline` | Cline session messages.json (~/.cline/data/sessions) |
+| `roo` | Roo Code task JSON (VS Code globalStorage/rooveterinaryinc.roo-cline/tasks) |
 | `goose` | Goose session db sessions.db (~/.local/share/goose/sessions) |
 | `zed` | Zed agent thread db threads.db (<data_dir>/threads) |
 | `crush` | Crush session db crush.db (<project>/.crush) |

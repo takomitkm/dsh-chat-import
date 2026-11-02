@@ -109,6 +109,7 @@
 | continue | ✅ | ✅ | — | ✅ | — | — | ✅（history 不裁剪，摘要挂 reasoning 块） | —（history 项无时间戳） | — |
 | copilot-vscode | ✅（仅源文件保存的结果；缺失计数） | ✅ | — | ✅（workingDirectory / workspace.json） | — | — | — | ✅ | ✅（每个 request 的 token 合计） |
 | cline | ✅ | ✅ | — | ✅ | — | — | ✅（compaction 侧车不改写主转写） | ✅（仅 assistant 的 `ts`） | — |
+| roo | ✅ | ✅ | — | ✅ | — | — | — | ✅（仅 assistant 的 `ts`） | — |
 | goose | ✅ | ✅ | — | ✅ | — | — | — | ✅（逐消息） | — |
 | zed | ✅ | ✅ | —（`item.Image` 无内联字节 → 占位 + 计数） | ✅ | — | — | ✅（Compaction 摘要挂 reasoning 块） | —（线程级才有时间） | — |
 | crush | ✅ | ✅ | — | ✅ | — | — | ✅（自动摘要消息挂 reasoning 块） | ✅（`created_at` / `finished_at`） | — |

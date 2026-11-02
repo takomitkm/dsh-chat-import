@@ -116,7 +116,7 @@ export type LocalJsonlFormat =
 export type ChatFormat =
   | 'claude' | 'codex' | 'chatgpt' | 'cursor' | 'gemini' | 'antigravity' | 'reasonix' | 'opencode' | 'opencowork'
   | 'mimocode' | 'kilocode' | 'teleagent' | 'zcode' | 'grokbuild' | 'openclaw' | 'jcode' | 'hermes' | 'pi' | 'omp'
-  | 'kimi' | 'qoder' | 'workbuddy' | 'codebuddy' | 'qwen' | 'trae' | 'trae-cn' | 'doubao' | 'vibe' | 'codearts' | 'cherrystudio' | 'continue' | 'cline' | 'goose'
+  | 'kimi' | 'qoder' | 'workbuddy' | 'codebuddy' | 'qwen' | 'trae' | 'trae-cn' | 'doubao' | 'vibe' | 'codearts' | 'cherrystudio' | 'continue' | 'cline' | 'roo' | 'goose'
   | 'zed' | 'crush' | 'dsh' | 'dsh4' | 'local-jsonl' | 'copilot-vscode' | 'copilot-cli'
 
 /** import_chat 参数：公共导入参数（ImportOptions）+ 源格式 + 源专属参数。 */
@@ -652,7 +652,7 @@ export interface RetractResult {
 export type ScanFormat =
   | 'claude' | 'codex' | 'cursor' | 'gemini' | 'antigravity' | 'reasonix' | 'opencode' | 'opencowork' | 'mimocode'
   | 'zcode' | 'grokbuild' | 'openclaw' | 'jcode' | 'pi' | 'omp' | 'hermes' | 'kimi' | 'kilocode' | 'qoder'
-  | 'chatgpt' | 'workbuddy' | 'codebuddy' | 'qwen' | 'continue' | 'cline' | 'goose' | 'dsh4' | 'zed'
+  | 'chatgpt' | 'workbuddy' | 'codebuddy' | 'qwen' | 'continue' | 'cline' | 'roo' | 'goose' | 'dsh4' | 'zed'
   | 'crush' | 'teleagent' | 'trae' | 'trae-cn' | 'doubao' | 'vibe' | 'codearts' | 'dsh' | 'copilot-vscode' | 'copilot-cli' | 'cherrystudio'
 
 export type ImportStatusLabel = 'imported' | 'partial' | 'not-imported' | 'archived'

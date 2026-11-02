@@ -2,6 +2,17 @@
 
 All notable changes to `dsh-chat-import` are documented here, newest first.
 
+## [Unreleased]
+
+[中文](#cn-unreleased) | [English](#en-unreleased)
+
+<h3 id="cn-unreleased">新增功能</h3>
+
+- **新增 Roo Code 导入源**：`import_chat({ format: "roo", path })` 与面板支持 Roo Code（Cline 的 fork）的任务（VS Code `globalStorage/rooveterinaryinc.roo-cline/tasks/<taskId>/api_conversation_history.json`，可在 Code / Code Insiders / VSCodium / Cursor / Windsurf 五个宿主下，或 `ROO_GLOBAL_STORAGE_DIR` 指向自定义根）。转写与 Cline 旧版同构，转换复用 Cline 实现；另处理 Roo 的三处差异：`<task>…</task>` 包裹与 `<system-reminder>` 注入块剥离、XML 时代（整任务无原生工具块）按 `[tool] Result:` 头把工具输出与 `<feedback>`/回答类工具的人话拆开、`isTruncationMarker`/`isSummary` 两个簿记轮剔除。标题/cwd/创建时间取任务目录内的 `history_item.json`（Cline 是全局 taskHistory）。
+<h3 id="en-unreleased">New Features</h3>
+
+- **New Roo Code import source**: `import_chat({ format: "roo", path })` and the panel now import Roo Code (a Cline fork) tasks (`globalStorage/rooveterinaryinc.roo-cline/tasks/<taskId>/api_conversation_history.json`, under any of Code / Code Insiders / VSCodium / Cursor / Windsurf, or `ROO_GLOBAL_STORAGE_DIR` for a custom root). The transcript matches Cline's legacy store, so the converter reuses the Cline implementation; three Roo-only differences are handled: the `<task>…</task>` wrapper and `<system-reminder>` blocks are stripped, XML-era tasks (no native tool blocks anywhere) are split on `[tool] Result:` headers so tool output is dropped and only the person's words (`<feedback>`, answer-tool text) remain, and `isTruncationMarker` / `isSummary` bookkeeping turns are skipped. Title, cwd and creation time come from the task-local `history_item.json` (Cline keeps a global taskHistory).
+
 ## [0.27.0] - 2026-12-25
 
 [中文](#cn-0.27.0) | [English](#en-0.27.0)
