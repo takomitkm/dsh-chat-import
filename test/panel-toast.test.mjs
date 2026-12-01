@@ -137,3 +137,12 @@ test('批量导入走后台 job：async:true 创建 + 轮询 progress，单次�
   assert.match(source, /if \(!d\.done\) \{\s*await sleep\(IMPORT_POLL_MS\)/, '未完成就继续轮询')
   assert.match(source, /if \(d\.error\)/, '只有 job 自己报 error 才是真失败')
 })
+
+test('面板重开接上未完成的后台导入：jobId 持久化 + 挂载时续轮询', () => {
+  // 上次导入没跑完就关掉/切走面板：回来时应按持久化的 jobId 续上，而不是一片空白。
+  assert.match(source, /const IMPORT_JOB_KEY = "chat-import\.activeImportJob"/, '持久化键')
+  assert.match(source, /saveImportJob\(jobId\)/, '创建 job 后记住 jobId')
+  assert.match(source, /const jobId = loadImportJob\(\)/, '挂载时读回未完成的 jobId')
+  assert.match(source, /pollImportJob\(jobId, 0, \[\], \{ reconnect: true \}, clearImportJob\)/, '重连走 reconnect 收尾')
+  assert.match(source, /clearImportJob\(\)/, '完成/失败后清掉持久化键')
+})

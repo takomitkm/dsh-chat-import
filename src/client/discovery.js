@@ -14,6 +14,20 @@
     // 单次桥闪断不等于导入失败（见 doImport 的注释）。
     const IMPORT_POLL_MS = 400;
     const IMPORT_POLL_MAX_FAILS = 3;
+    // 未完成后台 job 的持久化键：面板中途关掉/切走后，回来时据此接上仍在跑的导入
+    //（localStorage 不可用就退化为「不重连」，不影响导入本身）。
+    const IMPORT_JOB_KEY = "chat-import.activeImportJob";
+
+    // 记住 / 读取 / 清除正在跑的 jobId（只存 id，不带 items——完成时按当前列表刷新即可）。
+    function saveImportJob(jobId) {
+      try { window.localStorage.setItem(IMPORT_JOB_KEY, jobId); } catch { /* 存不进就只在本会话内存里生效 */ }
+    }
+    function loadImportJob() {
+      try { return window.localStorage.getItem(IMPORT_JOB_KEY) || null; } catch { return null; }
+    }
+    function clearImportJob() {
+      try { window.localStorage.removeItem(IMPORT_JOB_KEY); } catch { /* 清不掉无害：下次重连查到 done 也会清 */ }
+    }
 
     // ── 纯函数 ──────────────────────────────────────────────────────────────
 
@@ -671,6 +685,69 @@
         }
       };
 
+      // 轮询一个后台 job 到完成（doImport 与「面板重开接上」共用）。items/opts 用来在完成时
+      // 走收尾（摘要 / Toast / 刷新）；onDone 用于清理持久化的 jobId。
+      const pollImportJob = async (jobId, total, items, opts, onSettled) => {
+        let fails = 0;
+        let lastDone = -1; // 进度没变时不 setState，避免 400ms 一次重渲染整个大列表
+        let lastTotal = -1;
+        for (;;) {
+          let r;
+          try {
+            r = await postJson("/api-import/import/progress", { jobId });
+            fails = 0;
+          } catch (err) {
+            // 轮询本身失败（桥闪断 / 网络抖）：不判导入失败，连续失败才如实提示仍在后台
+            fails += 1;
+            if (fails >= IMPORT_POLL_MAX_FAILS) {
+              setResult(t("error.import.pending", { msg: t("error.request", { msg: errorText(err) }) }));
+              if (onSettled) onSettled();
+              return;
+            }
+            await sleep(IMPORT_POLL_MS);
+            continue;
+          }
+          if (!r.ok) {
+            // job 过期（5 分钟清扫）或参数错：这是真失败，直接亮出服务端原因
+            setResult(r.error || t("error.route"));
+            if (onSettled) onSettled();
+            return;
+          }
+          const d = r.data || {};
+          const done = typeof d.processed === "number" ? d.processed : 0;
+          const all = typeof d.total === "number" ? d.total : total;
+          if (done !== lastDone || all !== lastTotal) {
+            lastDone = done;
+            lastTotal = all;
+            setProgress({ done, total: all });
+          }
+          if (!d.done) {
+            await sleep(IMPORT_POLL_MS);
+            continue;
+          }
+          if (d.error) {
+            setResult(t("error.import", { msg: d.error }));
+            if (onSettled) onSettled();
+            return;
+          }
+          if (!d.output || !Array.isArray(d.output.results)) {
+            setResult(t("error.route"));
+            if (onSettled) onSettled();
+            return;
+          }
+          if (opts && opts.reconnect) {
+            // 重连收尾：只出结果摘要 + 刷新列表状态（不弹 Toast、不清当前选择——用户可能
+            // 已经在列表上继续操作了）
+            setResult(importSummary(d.output, false, t));
+            setEpoch((n) => n + 1);
+          } else {
+            finishImport(d.output, items, opts);
+          }
+          if (onSettled) onSettled();
+          return;
+        }
+      };
+
       // 执行导入（单选/多选共用）：POST /api-import/import {async:true} → 轮询进度 → 收尾。
       // 后台 job 把长连接换成短请求，绕开宿主桥的响应超时——超时后的「导入失败」是假象，
       // 服务端会继续跑完（见 lib/import-jobs.mjs）。因此单次轮询失败不再等于导入失败：
@@ -682,6 +759,7 @@
         setImporting(true);
         setResult(null);
         setProgress(null);
+        const opts = { force, archiveSources, workspace };
         try {
           const body = {
             items, replace: replace === true, force: force === true, archiveSources: archiveSources === true,
@@ -700,53 +778,10 @@
             setResult(t("error.route"));
             return;
           }
+          // 记住未完成的 job：面板中途关掉/切走再回来时据此接上（见挂载时的重连 effect）
+          saveImportJob(jobId);
           const total = typeof started.data.total === "number" ? started.data.total : items.length;
-          let fails = 0;
-          let lastDone = -1; // 进度没变时不 setState，避免 400ms 一次重渲染整个大列表
-          let lastTotal = -1;
-          for (;;) {
-            let r;
-            try {
-              r = await postJson("/api-import/import/progress", { jobId });
-              fails = 0;
-            } catch (err) {
-              // 轮询本身失败（桥闪断 / 网络抖）：不判导入失败，连续失败才如实提示仍在后台
-              fails += 1;
-              if (fails >= IMPORT_POLL_MAX_FAILS) {
-                setResult(t("error.import.pending", { msg: t("error.request", { msg: errorText(err) }) }));
-                return;
-              }
-              await sleep(IMPORT_POLL_MS);
-              continue;
-            }
-            if (!r.ok) {
-              // job 过期（5 分钟清扫）或参数错：这是真失败，直接亮出服务端原因
-              setResult(r.error || t("error.route"));
-              return;
-            }
-            const d = r.data || {};
-            const done = typeof d.processed === "number" ? d.processed : 0;
-            const all = typeof d.total === "number" ? d.total : total;
-            if (done !== lastDone || all !== lastTotal) {
-              lastDone = done;
-              lastTotal = all;
-              setProgress({ done, total: all });
-            }
-            if (!d.done) {
-              await sleep(IMPORT_POLL_MS);
-              continue;
-            }
-            if (d.error) {
-              setResult(t("error.import", { msg: d.error }));
-              return;
-            }
-            if (!d.output || !Array.isArray(d.output.results)) {
-              setResult(t("error.route"));
-              return;
-            }
-            finishImport(d.output, items, { force, archiveSources, workspace });
-            return;
-          }
+          await pollImportJob(jobId, total, items, opts, clearImportJob);
         } catch (err) {
           setResult(t("error.import", { msg: errorText(err) }));
         } finally {
@@ -754,6 +789,27 @@
           setImporting(false);
         }
       };
+
+      // 面板（重新）挂载时接上仍在跑的后台 job：上次导入还没完成就关掉/切走了面板，
+      // 这里按持久化的 jobId 续上轮询——用户回来能看到进度与最终结果，而不是一片空白。
+      // items/opts 无法还原（只存了 jobId），完成时按当前列表刷新状态即可（不重放 Toast 的
+      // force 动作，但摘要与列表刷新照常）。job 已过期/不存在时静默清掉，不打扰用户。
+      useEffect(() => {
+        const jobId = loadImportJob();
+        if (!jobId) return undefined;
+        let cancelled = false;
+        setImporting(true);
+        setProgress({ done: 0, total: 0 });
+        pollImportJob(jobId, 0, [], { reconnect: true }, clearImportJob)
+          .catch(() => { /* 重连失败静默：不影响用户继续操作 */ })
+          .finally(() => {
+            if (cancelled) return;
+            setProgress(null);
+            setImporting(false);
+          });
+        return () => { cancelled = true; };
+        // 仅挂载时跑一次：重连只针对「上次会话留下的」job，本会话内的导入由 doImport 管
+      }, []);
 
       // 搜索：提交词 + 回到第一页；来源/搜索词变化由上方 effect 清空跨页选择
       const applySearch = () => {
