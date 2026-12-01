@@ -71,9 +71,9 @@ test('REQ-41 apply 注册 webServer 路由（POST /api-import/sessions + /api-im
 test('apply 的面板路由经 effect 登记：卸载时全部撤销，不给重载留僵尸路由', () => {
   const { ctx, webRoutes, effects } = makeCtx({})
   apply(ctx)
-  // /sessions /import /history /purge /workspaces/cleanup /file /upload/{init,chunk,complete} /uploads /prefs
+  // /sessions /import /import/progress /history /purge /workspaces/cleanup /file /upload/{init,chunk,complete} /uploads /prefs
   // + /preview /search /hide /unhide /delete-source
-  assert.equal(webRoutes.length, 16)
+  assert.equal(webRoutes.length, 17)
   assert.ok(effects.length > 0, '路由注册挂在 effect 上')
   for (const dispose of effects) dispose()
   assert.equal(webRoutes.length, 0, '卸载后不残留路由（残留会让重载时的重复注册抛错）')

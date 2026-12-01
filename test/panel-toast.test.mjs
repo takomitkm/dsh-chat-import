@@ -111,7 +111,7 @@ test('面板内自绘黄条已并入官方 Toast（动作按钮 = 原来的「�
   assert.doesNotMatch(source, /toastText:|toastAction:/, 'styles.js 里不应再留旧浮层样式')
   // 跳过提示与动作走同一条官方 Toast（动作透传给官方组件）
   assert.match(source, /const skipLine = skipped\.length > 0 \? t\("toast\.skipped"/, '跳过条数要进 Toast 文案')
-  assert.match(source, /label: t\("toast\.ignore"\), onClick: \(\) => doImport\(skipped, \{ force: true \}\)/, '动作 = 用 force 重导这批会话')
+  assert.match(source, /label: t\("toast\.ignore"\), onClick: \(\) => doImport\(skipped, \{ force: true(?:, fromToast: true)? \}\)/, '动作 = 用 force 重导这批会话')
   assert.match(source, /\.\.\.\(actions\.length > 0 \? \{ actions \} : \{\}\)/, '有动作时把 actions 透传给官方 Toast')
 })
 
@@ -122,7 +122,18 @@ test('导入成功路径把落点提示推给 Toast（面板不在眼前时也�
 test('被忽略墓碑挡下时给动作出口（Toast 的「仍然导入」= force 越权重试）', () => {
   // 结果行与 Toast 都要点名「被忽略」，并说明永久解除走 /unignore
   assert.match(source, /const ignoredLine = ignored\.length > 0\s*\n\s*\? t\("toast\.ignored"/, '被忽略的条数要进 Toast 文案')
-  assert.match(source, /label: t\("toast\.forceImport"\), onClick: \(\) => doImport\(ignored, \{ force: true \}\)/, '动作 = 用 force 越权重导这批会话')
+  assert.match(source, /label: t\("toast\.forceImport"\), onClick: \(\) => doImport\(ignored, \{ force: true(?:, fromToast: true)? \}\)/, '动作 = 用 force 越权重导这批会话')
   assert.match(source, /const ignored = force \? \[\] : ignoredItems\(data\.results, items\)/, 'force 轮本身不再提示（否则点了按钮又弹一条）')
 })
 
+
+test('批量导入走后台 job：async:true 创建 + 轮询 progress，单次轮询失败不误判导入失败', () => {
+  // 331 个会话的同步长 POST 在宿主桥超时后假报错、服务端却继续跑完（真实事故）。
+  // 这里钉住修复形状：短 POST 建 job → 轮询 → 只有 job.done 才收尾。
+  assert.match(source, /async: true,/, '创建导入请求必须带 async:true 走后台 job')
+  assert.match(source, /postJson\("\/api-import\/import\/progress", \{ jobId \}\)/, '轮询短请求拿进度')
+  assert.match(source, /fails >= IMPORT_POLL_MAX_FAILS/, '连续轮询失败才提示，单次桥闪断不算导入失败')
+  assert.match(source, /error\.import\.pending/, '轮询失败用「可能仍在后台」文案，不再一口咬定失败')
+  assert.match(source, /if \(!d\.done\) \{\s*await sleep\(IMPORT_POLL_MS\)/, '未完成就继续轮询')
+  assert.match(source, /if \(d\.error\)/, '只有 job 自己报 error 才是真失败')
+})
