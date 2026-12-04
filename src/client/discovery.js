@@ -18,12 +18,48 @@
     //（localStorage 不可用就退化为「不重连」，不影响导入本身）。
     const IMPORT_JOB_KEY = "chat-import.activeImportJob";
 
-    // 记住 / 读取 / 清除正在跑的 jobId（只存 id，不带 items——完成时按当前列表刷新即可）。
-    function saveImportJob(jobId) {
-      try { window.localStorage.setItem(IMPORT_JOB_KEY, jobId); } catch { /* 存不进就只在本会话内存里生效 */ }
+    // 记住 / 读取 / 清除正在跑的 job（id + 当时的会话清单与选项）：重连完成时要用
+    // items/opts 重建 Toast 的「仍然导入」force 动作——只存 jobId 的话摘要能显示、
+    // 按钮却没了。items 就是面板的 toItem 形状（source/sourcePath/sessionId/cwd），
+    // 331 条约几十 KB，localStorage 放得下；写不进去就退化为「不重连」，不影响导入。
+    function saveImportJob(jobId, items, opts) {
+      try {
+        window.localStorage.setItem(IMPORT_JOB_KEY, JSON.stringify({
+          jobId,
+          items: Array.isArray(items) ? items : [],
+          opts: {
+            force: !!(opts && opts.force === true),
+            archiveSources: !!(opts && opts.archiveSources === true),
+            workspace: opts && opts.workspace
+              ? { id: opts.workspace.id, name: opts.workspace.name || "" }
+              : null,
+          },
+        }));
+      } catch { /* 存不进就只在本会话内存里生效 */ }
     }
     function loadImportJob() {
-      try { return window.localStorage.getItem(IMPORT_JOB_KEY) || null; } catch { return null; }
+      try {
+        const raw = window.localStorage.getItem(IMPORT_JOB_KEY);
+        if (!raw) return null;
+        let parsed = null;
+        try { parsed = JSON.parse(raw); } catch { parsed = null; }
+        // 旧版本只存纯 jobId 字符串（JSON.parse 抛错或解出字符串）：仍然兼容；其余坏数据丢弃
+        if (typeof parsed === "string" && /^import-[A-Za-z0-9-]+$/.test(parsed)) {
+          return { jobId: parsed, items: [], opts: {} };
+        }
+        if (parsed === null && /^import-[A-Za-z0-9-]+$/.test(raw)) {
+          return { jobId: raw, items: [], opts: {} };
+        }
+        if (!parsed || typeof parsed !== "object") return null;
+        if (typeof parsed.jobId !== "string" || !parsed.jobId) return null;
+        return {
+          jobId: parsed.jobId,
+          items: Array.isArray(parsed.items) ? parsed.items : [],
+          opts: parsed.opts && typeof parsed.opts === "object" ? parsed.opts : {},
+        };
+      } catch {
+        return null;
+      }
     }
     function clearImportJob() {
       try { window.localStorage.removeItem(IMPORT_JOB_KEY); } catch { /* 清不掉无害：下次重连查到 done 也会清 */ }
@@ -647,7 +683,8 @@
       const migrate = srcVersion !== 0 && targetVersion !== 0 && srcVersion !== targetVersion;
 
       // 导入完成后的收尾（摘要 / Toast 动作 / 刷新列表）——同步模式与后台 job 共用。
-      const finishImport = (data, items, { force, archiveSources, workspace }) => {
+      // keepSelection：重连收尾用——用户可能已经在列表上继续操作，不能清掉当前选择。
+      const finishImport = (data, items, { force, archiveSources, workspace, keepSelection = false }) => {
         setResult(importSummary(data, archiveSources, t));
         // 兜底不再静默：被幂等跳过（already-imported）的会话出一条带动作的 Toast，
         // 点「重新导入为新会话」即用 force 再导一次（另铸新会话）。force 轮本身不再提示。
@@ -676,7 +713,7 @@
           toastActions.push({ label: t("toast.forceImport"), onClick: () => doImport(ignored, { force: true, fromToast: true }) });
         }
         showAppToast(toastText, toastActions.length > 0 ? toastActions : null);
-        setSelected(new Map());
+        if (!keepSelection) setSelected(new Map());
         const donePath = localImportedPath(data.results, force, archiveSources);
         if (donePath) {
           setItems((prev) => prev.map((s) => (s.sourcePath === donePath ? { ...s, importStatus: "imported" } : s)));
@@ -697,10 +734,11 @@
             r = await postJson("/api-import/import/progress", { jobId });
             fails = 0;
           } catch (err) {
-            // 轮询本身失败（桥闪断 / 网络抖）：不判导入失败，连续失败才如实提示仍在后台
+            // 轮询本身失败（桥闪断 / 网络抖）：不判导入失败，连续失败才如实提示仍在后台。
+            // 重连场景例外：静默清掉即可（用户只是回来看看，不该被一条过期提示打扰）
             fails += 1;
             if (fails >= IMPORT_POLL_MAX_FAILS) {
-              setResult(t("error.import.pending", { msg: t("error.request", { msg: errorText(err) }) }));
+              if (!(opts && opts.reconnect)) setResult(t("error.import.pending", { msg: t("error.request", { msg: errorText(err) }) }));
               if (onSettled) onSettled();
               return;
             }
@@ -708,8 +746,9 @@
             continue;
           }
           if (!r.ok) {
-            // job 过期（5 分钟清扫）或参数错：这是真失败，直接亮出服务端原因
-            setResult(r.error || t("error.route"));
+            // job 过期（5 分钟清扫）或参数错：正常导入路径下这是真失败，亮出服务端原因；
+            // 重连场景静默清掉（列表刷新后本来就能看出导入结果）
+            if (!(opts && opts.reconnect)) setResult(r.error || t("error.route"));
             if (onSettled) onSettled();
             return;
           }
@@ -735,14 +774,9 @@
             if (onSettled) onSettled();
             return;
           }
-          if (opts && opts.reconnect) {
-            // 重连收尾：只出结果摘要 + 刷新列表状态（不弹 Toast、不清当前选择——用户可能
-            // 已经在列表上继续操作了）
-            setResult(importSummary(d.output, false, t));
-            setEpoch((n) => n + 1);
-          } else {
-            finishImport(d.output, items, opts);
-          }
+          // 重连时 items/opts 已随 job 持久化，走完整收尾——Toast 的「仍然导入」force
+          // 动作能照常重建；keepSelection 避免清掉用户回来后新做的选择。
+          finishImport(d.output, items, { ...opts, keepSelection: !!(opts && opts.reconnect) });
           if (onSettled) onSettled();
           return;
         }
@@ -778,8 +812,9 @@
             setResult(t("error.route"));
             return;
           }
-          // 记住未完成的 job：面板中途关掉/切走再回来时据此接上（见挂载时的重连 effect）
-          saveImportJob(jobId);
+          // 记住未完成的 job（id + 会话清单 + 选项）：面板中途关掉/切走再回来时据此接上
+          // 并重建「仍然导入」force 动作（见挂载时的重连 effect）
+          saveImportJob(jobId, items, opts);
           const total = typeof started.data.total === "number" ? started.data.total : items.length;
           await pollImportJob(jobId, total, items, opts, clearImportJob);
         } catch (err) {
@@ -792,15 +827,15 @@
 
       // 面板（重新）挂载时接上仍在跑的后台 job：上次导入还没完成就关掉/切走了面板，
       // 这里按持久化的 jobId 续上轮询——用户回来能看到进度与最终结果，而不是一片空白。
-      // items/opts 无法还原（只存了 jobId），完成时按当前列表刷新状态即可（不重放 Toast 的
-      // force 动作，但摘要与列表刷新照常）。job 已过期/不存在时静默清掉，不打扰用户。
+      // jobId 连同当时的 items/opts 一起存下来，完成时走完整收尾（Toast 的「仍然导入」
+      // force 动作照样可用）；job 已过期/不存在时静默清掉，不打扰用户。
       useEffect(() => {
-        const jobId = loadImportJob();
-        if (!jobId) return undefined;
+        const saved = loadImportJob();
+        if (!saved) return undefined;
         let cancelled = false;
         setImporting(true);
         setProgress({ done: 0, total: 0 });
-        pollImportJob(jobId, 0, [], { reconnect: true }, clearImportJob)
+        pollImportJob(saved.jobId, 0, saved.items, { ...saved.opts, reconnect: true }, clearImportJob)
           .catch(() => { /* 重连失败静默：不影响用户继续操作 */ })
           .finally(() => {
             if (cancelled) return;
