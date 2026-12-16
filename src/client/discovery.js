@@ -14,9 +14,61 @@
     // 单次桥闪断不等于导入失败（见 doImport 的注释）。
     const IMPORT_POLL_MS = 400;
     const IMPORT_POLL_MAX_FAILS = 3;
-    // 未完成后台 job 的持久化键：面板中途关掉/切走后，回来时据此接上仍在跑的导入
+    // 未完成后台 job 的持久化键（面板中途关掉/切走后，回来时据此接上仍在跑的导入
     //（localStorage 不可用就退化为「不重连」，不影响导入本身）。
     const IMPORT_JOB_KEY = "chat-import.activeImportJob";
+
+    // 进度请求的分类：只有明确的服务端终态才能清恢复信息；桥闪断/5xx/超时都只是
+    // disconnected（暂时失联），不能把仍在跑的任务误判成失败/完成。
+    function classifyImportPoll(response, ok) {
+      if (!ok) return "disconnected";
+      const d = response && typeof response.data === "object" && response.data ? response.data : {};
+      if (d.jobMissing === true || d.expired === true) return "expired";
+      if (d.done !== true) return "running";
+      if (d.cancelled === true) return "cancelled";
+      if (d.error) return "failed";
+      return "completed";
+    }
+
+    // 连续失败后的最终处理。disconnected 保留 localStorage（任务可能还在服务端跑），
+    // expired 才是「服务端明确说 jobId 不存在」——清掉失效记录并明确告知用户。
+    function settleImportPoll({ kind, message, reconnect, onSettled, setResult, t }) {
+      if (kind === "disconnected") {
+        if (!reconnect) setResult(t("error.import.pending", { msg: message }));
+        return "disconnected";
+      }
+      if (kind === "expired") {
+        // 面板重连时也不能静默：用户必须知道这笔导入状态无法恢复，别误以为没提交过。
+        setResult(t("error.import.expired"));
+      } else if (kind === "cancelled") {
+        if (!reconnect) setResult(t("error.import.cancelled"));
+      } else if (kind === "failed") {
+        setResult(t("error.import", { msg: message }));
+      }
+      // completed / failed / expired / cancelled 都是明确终态：清除恢复信息、释放互斥。
+      if (onSettled) onSettled();
+      return kind;
+    }
+
+    // 重试 Toast 的互斥守卫：旧 Toast 闭包捕获的是「当时的 importing=true」，不是当前
+    // 真实状态；同步 ref 才是唯一的活动任务锁（保留 fromToast 解决旧闭包，但不允许它
+    // 绕过锁）。锁在任务明确结束/失效/进入可恢复失联态时释放；disconnected 时轮询器
+    // 转入自动重试，ref 仍持有该活动任务，后续完成仍走同一收尾。
+    function allowImportStart({ items, busyRef, activeJobRef }) {
+      if (!items || items.length === 0) return false;
+      return !busyRef.current && !(activeJobRef && activeJobRef.current);
+    }
+
+    // sleep 阶段收到 abort 立即退场（卸载/切面板不用等下一个 400ms tick）。
+    function sleepAbortable(ms, signal) {
+      return new Promise((resolve) => {
+        if (signal && signal.aborted) return resolve(false);
+        const id = setTimeout(() => { detach(); resolve(true); }, ms);
+        const onAbort = () => { clearTimeout(id); detach(); resolve(false); };
+        const detach = () => { if (signal) signal.removeEventListener("abort", onAbort); };
+        if (signal) signal.addEventListener("abort", onAbort, { once: true });
+      });
+    }
 
     // 记住 / 读取 / 清除正在跑的 job（id + 当时的会话清单与选项）：重连完成时要用
     // items/opts 重建 Toast 的「仍然导入」force 动作——只存 jobId 的话摘要能显示、
@@ -645,6 +697,22 @@
       const [timeFilter, setTimeFilter] = useState(TIME_FILTERS[0]); // '' = 不筛选
       const [selected, setSelected] = useState(new Map()); // key → 会话条目
       const [importing, setImporting] = useState(false);
+      // 活动任务互斥锁：只用 ref 判 busy——Toast 回调冻结的旧 state 不能代表当前真实状态；
+      // activeJobRef 额外防止同一面板对同一 job 重复起轮询器（卸载由 controller 真正终止）。
+      const importBusyRef = useRef(false);
+      const activeJobRef = useRef(null);
+      const panelControllers = useRef(new Set());
+      const finishOnceRef = useRef(new Set());
+      const panelMountedRef = useRef(true);
+      // 面板卸载时只终止轮询，不取消服务端任务、不清 localStorage。
+      useEffect(() => {
+        panelMountedRef.current = true;
+        return () => {
+          panelMountedRef.current = false;
+          for (const controller of panelControllers.current) controller.abort();
+          panelControllers.current.clear();
+        };
+      }, []);
       const [progress, setProgress] = useState(null); // 后台 job 进度 { done, total }
       const [result, setResult] = useState(null);
       const [epoch, setEpoch] = useState(0); // 刷新 / 导入后自增 → 服务端新扫描键
@@ -703,9 +771,6 @@
         const dropLine = workspace ? t("drop.done", { name: workspace.name || "" }) : "";
         const toastText = [dropLine, landed, skipLine, ignoredLine].filter(Boolean).join(t("result.separator"));
         const toastActions = [];
-        // Toast 的 onClick 闭包在 showAppToast 时被冻结（toast.js 把它存进 state），
-        // 捕获的是本次 importing=true 的 doImport；force 回调必须显式绕过 busy 守卫，
-        // 否则「跳过 → 重新导入」点了没反应（旧同步路径也有这个隐藏缺陷，一并修掉）。
         if (skipped.length > 0) {
           toastActions.push({ label: t("toast.ignore"), onClick: () => doImport(skipped, { force: true, fromToast: true }) });
         }
@@ -722,62 +787,75 @@
         }
       };
 
-      // 轮询一个后台 job 到完成（doImport 与「面板重开接上」共用）。items/opts 用来在完成时
-      // 走收尾（摘要 / Toast / 刷新）；onDone 用于清理持久化的 jobId。
+      // 轮询一个后台 job 到完成（doImport 与「面板重开接上」共用）。opts.signal 是客户端
+      // 生命周期信号：卸载时终止请求/sleep/循环，但绝不取消服务端导入、绝不删恢复记录。
+      // onSettled 只在明确终态（completed/failed/expired/cancelled）调用。
       const pollImportJob = async (jobId, total, items, opts, onSettled) => {
+        const options = opts || {};
+        const signal = options.signal;
+        const alive = () => !!(panelMountedRef.current && signal && !signal.aborted);
         let fails = 0;
         let lastDone = -1; // 进度没变时不 setState，避免 400ms 一次重渲染整个大列表
         let lastTotal = -1;
         for (;;) {
-          let r;
+          if (!alive()) return;
+          let r, ok;
           try {
             r = await postJson("/api-import/import/progress", { jobId });
-            fails = 0;
+            ok = true;
           } catch (err) {
-            // 轮询本身失败（桥闪断 / 网络抖）：不判导入失败，连续失败才如实提示仍在后台。
-            // 重连场景例外：静默清掉即可（用户只是回来看看，不该被一条过期提示打扰）
+            if (!alive()) return;
+            ok = false;
+            r = { data: null, error: t("error.request", { msg: errorText(err) }) };
+          }
+          if (!alive()) return;
+          const kind = classifyImportPoll(r, ok);
+          if (kind === "running") {
+            fails = 0;
+            const d = r.data;
+            const done = typeof d.processed === "number" ? d.processed : 0;
+            const all = typeof d.total === "number" ? d.total : total;
+            if (done !== lastDone || all !== lastTotal) {
+              lastDone = done;
+              lastTotal = all;
+              setProgress({ done, total: all });
+            }
+            if (!(await sleepAbortable(IMPORT_POLL_MS, signal))) return;
+            continue;
+          }
+          if (kind === "disconnected") {
             fails += 1;
-            if (fails >= IMPORT_POLL_MAX_FAILS) {
-              if (!(opts && opts.reconnect)) setResult(t("error.import.pending", { msg: t("error.request", { msg: errorText(err) }) }));
-              if (onSettled) onSettled();
+            if (fails < IMPORT_POLL_MAX_FAILS) {
+              if (!(await sleepAbortable(IMPORT_POLL_MS, signal))) return;
+              continue;
+            }
+            // 三次都拿不到状态：保留 localStorage、保留 busy 锁（服务端可能仍在跑），
+            // 只提示「状态未知」，继续按退避节奏自动重试，不误报失败。
+            if (!options.reconnect) setResult(t("error.import.pending", { msg: (r && r.error) || "" }));
+            if (!(await sleepAbortable(IMPORT_POLL_MS, signal))) return;
+            continue;
+          }
+          // 明确终态：completed / failed / expired / cancelled。
+          settleImportPoll({
+            kind,
+            message: (r && r.error) || "",
+            reconnect: !!options.reconnect,
+            onSettled,
+            setResult,
+            t,
+          });
+          if (kind === "completed") {
+            const d = r.data || {};
+            if (!d.output || !Array.isArray(d.output.results)) {
+              setResult(t("error.route"));
               return;
             }
-            await sleep(IMPORT_POLL_MS);
-            continue;
+            // 一个 job 只收尾一次（两个轮询器竞态时也有且只有一次 Toast/刷新）。
+            if (!finishOnceRef.current.has(jobId)) {
+              finishOnceRef.current.add(jobId);
+              finishImport(d.output, items, { ...options, keepSelection: !!options.reconnect });
+            }
           }
-          if (!r.ok) {
-            // job 过期（5 分钟清扫）或参数错：正常导入路径下这是真失败，亮出服务端原因；
-            // 重连场景静默清掉（列表刷新后本来就能看出导入结果）
-            if (!(opts && opts.reconnect)) setResult(r.error || t("error.route"));
-            if (onSettled) onSettled();
-            return;
-          }
-          const d = r.data || {};
-          const done = typeof d.processed === "number" ? d.processed : 0;
-          const all = typeof d.total === "number" ? d.total : total;
-          if (done !== lastDone || all !== lastTotal) {
-            lastDone = done;
-            lastTotal = all;
-            setProgress({ done, total: all });
-          }
-          if (!d.done) {
-            await sleep(IMPORT_POLL_MS);
-            continue;
-          }
-          if (d.error) {
-            setResult(t("error.import", { msg: d.error }));
-            if (onSettled) onSettled();
-            return;
-          }
-          if (!d.output || !Array.isArray(d.output.results)) {
-            setResult(t("error.route"));
-            if (onSettled) onSettled();
-            return;
-          }
-          // 重连时 items/opts 已随 job 持久化，走完整收尾——Toast 的「仍然导入」force
-          // 动作能照常重建；keepSelection 避免清掉用户回来后新做的选择。
-          finishImport(d.output, items, { ...opts, keepSelection: !!(opts && opts.reconnect) });
-          if (onSettled) onSettled();
           return;
         }
       };
@@ -786,14 +864,21 @@
       // 后台 job 把长连接换成短请求，绕开宿主桥的响应超时——超时后的「导入失败」是假象，
       // 服务端会继续跑完（见 lib/import-jobs.mjs）。因此单次轮询失败不再等于导入失败：
       // 容忍若干次网络抖动，只有 job.done && job.error 才是真失败。
-      const doImport = async (items, { replace = false, force = false, archiveSources = false, workspace = null, fromToast = false } = {}) => {
-        // fromToast：Toast 动作回调冻结在 showAppToast 当时（importing=true 的闭包），
-        // 这是用户主动的重试点击，不该被旧闭包的 busy 状态吞掉。
-        if (!items || items.length === 0 || (importing && !fromToast)) return;
+      const doImport = async (items, { replace = false, force = false, archiveSources = false, workspace = null } = {}) => {
+        // 旧 Toast 回调仍会传 fromToast:true（解构忽略即可）；互斥只看同步 ref——
+        // 旧 Toast 点的 force 不能在新任务运行时偷偷起第二个任务。
+        if (!allowImportStart({ items, busyRef: importBusyRef, activeJobRef })) return;
+        importBusyRef.current = true;
         setImporting(true);
+        // 每个面板实例的 controller 集合：卸载时逐个 abort，真正终止请求 + sleep + 循环。
+        const controller = new AbortController();
+        panelControllers.current.add(controller);
+        let lastSettledJob = null;
+        const settleAndClear = () => { lastSettledJob = jobId; clearImportJob(); };
         setResult(null);
         setProgress(null);
         const opts = { force, archiveSources, workspace };
+        let jobId = null;
         try {
           const body = {
             items, replace: replace === true, force: force === true, archiveSources: archiveSources === true,
@@ -807,7 +892,7 @@
             setResult(started.error || t("error.route"));
             return;
           }
-          const jobId = started.data && started.data.jobId;
+          jobId = started.data && started.data.jobId;
           if (!jobId) {
             setResult(t("error.route"));
             return;
@@ -815,34 +900,51 @@
           // 记住未完成的 job（id + 会话清单 + 选项）：面板中途关掉/切走再回来时据此接上
           // 并重建「仍然导入」force 动作（见挂载时的重连 effect）
           saveImportJob(jobId, items, opts);
+          activeJobRef.current = jobId;
           const total = typeof started.data.total === "number" ? started.data.total : items.length;
-          await pollImportJob(jobId, total, items, opts, clearImportJob);
+          await pollImportJob(jobId, total, items, { ...opts, signal: controller.signal }, settleAndClear);
         } catch (err) {
+          if (controller.signal.aborted || !panelMountedRef.current) return;
           setResult(t("error.import", { msg: errorText(err) }));
         } finally {
-          setProgress(null);
-          setImporting(false);
+          panelControllers.current.delete(controller);
+          // 轮询器对 disconnected 不调用 clearImportJob（服务端可能仍在跑）：恢复信息
+          // 与 busy 锁一起保留，第二个任务不能覆盖第一个任务的状态。
+          if (jobId && lastSettledJob === jobId) importBusyRef.current = false;
+          if (activeJobRef.current === jobId && jobId) activeJobRef.current = null;
+          if (panelMountedRef.current) {
+            setProgress(null);
+            setImporting(false);
+          }
         }
       };
 
       // 面板（重新）挂载时接上仍在跑的后台 job：上次导入还没完成就关掉/切走了面板，
       // 这里按持久化的 jobId 续上轮询——用户回来能看到进度与最终结果，而不是一片空白。
       // jobId 连同当时的 items/opts 一起存下来，完成时走完整收尾（Toast 的「仍然导入」
-      // force 动作照样可用）；job 已过期/不存在时静默清掉，不打扰用户。
+      // force 动作照样可用）；job 已过期时明确提示状态无法恢复并清掉失效记录。
       useEffect(() => {
         const saved = loadImportJob();
         if (!saved) return undefined;
-        let cancelled = false;
+        if (!allowImportStart({ items: [{}], busyRef: importBusyRef, activeJobRef })) return undefined;
+        importBusyRef.current = true;
+        activeJobRef.current = saved.jobId;
+        const controller = new AbortController();
+        panelControllers.current.add(controller);
+        let lastSettledJob = null;
+        const settleAndClear = () => { lastSettledJob = saved.jobId; clearImportJob(); };
         setImporting(true);
         setProgress({ done: 0, total: 0 });
-        pollImportJob(saved.jobId, 0, saved.items, { ...saved.opts, reconnect: true }, clearImportJob)
-          .catch(() => { /* 重连失败静默：不影响用户继续操作 */ })
+        pollImportJob(saved.jobId, 0, saved.items, { ...saved.opts, reconnect: true, signal: controller.signal }, settleAndClear)
           .finally(() => {
-            if (cancelled) return;
+            panelControllers.current.delete(controller);
+            if (activeJobRef.current === saved.jobId) activeJobRef.current = null;
+            if (lastSettledJob === saved.jobId) importBusyRef.current = false;
+            if (!panelMountedRef.current) return;
             setProgress(null);
             setImporting(false);
           });
-        return () => { cancelled = true; };
+        return () => { controller.abort(); };
         // 仅挂载时跑一次：重连只针对「上次会话留下的」job，本会话内的导入由 doImport 管
       }, []);
 

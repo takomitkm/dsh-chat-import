@@ -132,10 +132,11 @@ test('批量导入走后台 job：async:true 创建 + 轮询 progress，单次�
   // 这里钉住修复形状：短 POST 建 job → 轮询 → 只有 job.done 才收尾。
   assert.match(source, /async: true,/, '创建导入请求必须带 async:true 走后台 job')
   assert.match(source, /postJson\("\/api-import\/import\/progress", \{ jobId \}\)/, '轮询短请求拿进度')
-  assert.match(source, /fails >= IMPORT_POLL_MAX_FAILS/, '连续轮询失败才提示，单次桥闪断不算导入失败')
+  assert.match(source, /if \(kind === "disconnected"\)/, '连续轮询失败只进 disconnected 分支')
+  assert.match(source, /kind === "disconnected"[\s\S]{0,300}保留 localStorage/, 'disconnected 明确保留恢复信息，不进终态清理')
   assert.match(source, /error\.import\.pending/, '轮询失败用「可能仍在后台」文案，不再一口咬定失败')
-  assert.match(source, /if \(!d\.done\) \{\s*await sleep\(IMPORT_POLL_MS\)/, '未完成就继续轮询')
-  assert.match(source, /if \(d\.error\)/, '只有 job 自己报 error 才是真失败')
+  assert.match(source, /if \(kind === "running"\)/, '未完成就继续轮询')
+  assert.match(source, /if \(d\.error\) return "failed"/, '只有 job 自己报 error 才是真失败')
 })
 
 test('面板重开接上未完成的后台导入：jobId+items 持久化 + 挂载时续轮询', () => {
@@ -143,9 +144,9 @@ test('面板重开接上未完成的后台导入：jobId+items 持久化 + 挂�
   assert.match(source, /const IMPORT_JOB_KEY = "chat-import\.activeImportJob"/, '持久化键')
   assert.match(source, /saveImportJob\(jobId, items, opts\)/, '创建 job 后记住 jobId + 会话清单 + 选项')
   assert.match(source, /const saved = loadImportJob\(\)/, '挂载时读回未完成的 job')
-  assert.match(source, /pollImportJob\(saved\.jobId, 0, saved\.items, \{ \.\.\.saved\.opts, reconnect: true \}, clearImportJob\)/, '重连用存下的 items/opts 续轮询')
+  assert.match(source, /pollImportJob\(saved\.jobId, 0, saved\.items, \{ \.\.\.saved\.opts, reconnect: true, signal: controller\.signal \}/, '重连用存下的 items/opts/信号续轮询')
   // 重连的 items/opts 还原后走完整 finishImport：Toast 的「仍然导入」force 动作可重建
-  assert.match(source, /finishImport\(d\.output, items, \{ \.\.\.opts, keepSelection: !!\(opts && opts\.reconnect\) \}\)/, '重连完成走完整收尾（含 force 动作），但保留当前选择')
+  assert.match(source, /finishImport\(d\.output, items, \{ \.\.\.options, keepSelection: !!options\.reconnect \}\)/, '重连完成走完整收尾（含 force 动作），但保留当前选择')
   assert.match(source, /if \(!keepSelection\) setSelected\(new Map\(\)\)/, '重连不清用户当前选择')
   assert.match(source, /clearImportJob\(\)/, '完成/失败后清掉持久化键')
 })

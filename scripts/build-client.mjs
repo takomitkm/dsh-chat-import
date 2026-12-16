@@ -57,7 +57,7 @@ export const FRAGMENTS = [
   'entry.js',     // ImportButton + apply()（槽注册、tab 类型注册）
 ]
 
-export const HEADER = `/* global window, document, fetch, getComputedStyle, MutationObserver, ResizeObserver, setTimeout, clearTimeout, requestAnimationFrame, cancelAnimationFrame, Worker, Blob */
+export const HEADER = `/* global window, document, fetch, getComputedStyle, MutationObserver, ResizeObserver, setTimeout, clearTimeout, AbortController, requestAnimationFrame, cancelAnimationFrame, Worker, Blob */
  // lib/client.js — DSH Web 侧面板 bundle：右侧栏「导入会话」tab，支持发现、搜索、分页、多选导入。
  // 纯前端，只消费注入的 slots / locale / react；唯一例外是官方 UI primitives 的 Toast
  //（toast.js，缺包自动退回自绘横幅），见 docs/architecture.md D17。

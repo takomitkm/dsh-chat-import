@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
 import { Buffer } from 'node:buffer'
 import { apply } from '../lib/index.mjs'
+import { registerPanelRoutes } from '../lib/panel.mjs'
 import { clearScanCache } from '../lib/discovery.mjs'
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import { hostAbs } from './_support/host-path.mjs'
@@ -636,6 +637,47 @@ test('REQ-41 面板「导入并归档」：导入未成功的源会话绝不归�
   assert.equal(out.data.archiveSkipped, 1, JSON.stringify(out.data))
   assert.deepEqual(ctx.get('workspaceRegistry').archivedSessionIds, ['sess-good-001'])
   assert.ok(persistence.sessions.has('import-sess-good-001'))
+})
+
+test('后台 job 取消：下一组不再启动，整批源归档不执行，已成功落盘的部分仍可查询', async () => {
+  // 用户卸载插件/取消任务时必须是 best-effort：正在跑的组允许做完，但后续组不能再启动；
+  // 归档不可逆，取消后绝不能把未成功导入的来源一起归档；已成功的部分如实保留。
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-panel-cancel-'))
+  const good = writeDshLog(dir, 'session.v4.jsonl.zstd', 'sess-cancel-good', { compress: true })
+  const rest = writeDshLog(dir, 'session.v3.jsonl.zstd', 'sess-cancel-rest', { compress: true })
+  const routes = []
+  const ws = { register(def) { routes.push(def); return () => {} } }
+  const ctx = makeCtx({}).ctx
+  const disposeRoutes = registerPanelRoutes(ctx, ws, mkdtempSync(join(tmpdir(), 'dsh-cancel-reg-')))
+  const invoke = async (path, body) => {
+    const route = routes.find((r) => r.path === path)
+    return invokeImportRoute(route, body)
+  }
+  const started = await invoke('/api-import/import', {
+    items: [
+      { source: 'dsh4', sourcePath: good, sessionId: 'sess-cancel-good' },
+      { source: 'dsh', sourcePath: rest, sessionId: 'sess-cancel-rest' },
+    ],
+    target: 'dsh3', archiveSources: true, async: true,
+  })
+  assert.equal(started.data.ok, true, JSON.stringify(started.data))
+  const jobId = started.data.jobId
+  assert.ok(jobId)
+  // 第一组可能已开始；dispose 后只可能是「第一组做到一半」——等待终态而不猜时间。
+  disposeRoutes()
+  let out
+  for (let i = 0; i < 200; i++) { // 上限只用来自证不会死循环，不用于推进任务
+    out = (await invoke('/api-import/import/progress', { jobId })).data
+    if (out.done) break
+    await new Promise((r) => setTimeout(r, 0))
+  }
+  assert.equal(out.done, true, '取消后 job 必须进入终态')
+  assert.equal(out.cancelled, true, '进度 API 明确标记取消，不冒充完整成功')
+  // 进度中间态只给计数（结果只在完成态给），所以部分完成时 results 是 undefined；
+  // 无论取消发生在第一组前还是第一组后，都不应有归档副作用。
+  assert.ok(out.processed <= 2)
+  assert.deepEqual(ctx.get('workspaceRegistry').archivedSessionIds, [], '取消后不能归档未成功导入的来源')
+  await disposeRoutes()
 })
 
 test('REQ-41 /api-import/import handler：多选同源去重（同 sourcePath 只导一次）+ 空 items 400 + 未知来源 400', async () => {

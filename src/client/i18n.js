@@ -97,6 +97,8 @@
         "error.route": "导入失败：服务响应异常（路由可能未注册，请重启 dsh 后重试）",
         "error.import": "导入失败：{msg}",
         "error.import.pending": "导入可能仍在后台进行（连接中断：{msg}）；请稍后刷新列表确认，不要重复点导入",
+        "error.import.expired": "导入任务已过期或不存在，状态无法恢复；请刷新列表确认导入结果后再决定是否重新导入",
+        "error.import.cancelled": "导入任务已被取消；已完成的部分结果已保留",
         "error.load": "导入面板服务响应异常（路由可能未注册，请重启 dsh 后重试）",
         // 请求本身没发出去 / 连接中断（fetch 抛错），区别于服务端回了异常响应的 error.load
         "error.request": "导入面板请求失败：{msg}",
@@ -362,6 +364,8 @@
         "error.route": "Import failed: the service route is unavailable (the route may not be registered — restart dsh and retry)",
         "error.import": "Import failed: {msg}",
         "error.import.pending": "Import may still be running in the background (connection lost: {msg}); refresh the list later to confirm — do not click Import again",
+        "error.import.expired": "The import job expired or no longer exists, so its status cannot be recovered; refresh the list to confirm the result before importing again",
+        "error.import.cancelled": "The import job was cancelled; results that already landed were kept",
         "error.load": "Panel failed to load: the service route is unavailable (the route may not be registered — restart dsh and retry)",
         "error.request": "Panel request failed: {msg}",
         "error.prefs": "Failed to read import preferences: {msg}",
