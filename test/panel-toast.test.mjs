@@ -111,7 +111,7 @@ test('面板内自绘黄条已并入官方 Toast（动作按钮 = 原来的「�
   assert.doesNotMatch(source, /toastText:|toastAction:/, 'styles.js 里不应再留旧浮层样式')
   // 跳过提示与动作走同一条官方 Toast（动作透传给官方组件）
   assert.match(source, /const skipLine = skipped\.length > 0 \? t\("toast\.skipped"/, '跳过条数要进 Toast 文案')
-  assert.match(source, /label: t\("toast\.ignore"\), onClick: \(\) => doImport\(skipped, \{ force: true \}\)/, '动作 = 用 force 重导这批会话')
+  assert.match(source, /label: t\("toast\.ignore"\), onClick: \(\) => doImport\(skipped, \{ force: true(?:, fromToast: true)? \}\)/, '动作 = 用 force 重导这批会话')
   assert.match(source, /\.\.\.\(actions\.length > 0 \? \{ actions \} : \{\}\)/, '有动作时把 actions 透传给官方 Toast')
 })
 
@@ -122,7 +122,72 @@ test('导入成功路径把落点提示推给 Toast（面板不在眼前时也�
 test('被忽略墓碑挡下时给动作出口（Toast 的「仍然导入」= force 越权重试）', () => {
   // 结果行与 Toast 都要点名「被忽略」，并说明永久解除走 /unignore
   assert.match(source, /const ignoredLine = ignored\.length > 0\s*\n\s*\? t\("toast\.ignored"/, '被忽略的条数要进 Toast 文案')
-  assert.match(source, /label: t\("toast\.forceImport"\), onClick: \(\) => doImport\(ignored, \{ force: true \}\)/, '动作 = 用 force 越权重导这批会话')
+  assert.match(source, /label: t\("toast\.forceImport"\), onClick: \(\) => doImport\(ignored, \{ force: true(?:, fromToast: true)? \}\)/, '动作 = 用 force 越权重导这批会话')
   assert.match(source, /const ignored = force \? \[\] : ignoredItems\(data\.results, items\)/, 'force 轮本身不再提示（否则点了按钮又弹一条）')
 })
 
+
+test('批量导入走后台 job：async:true 创建 + 轮询 progress，单次轮询失败不误判导入失败', () => {
+  // 331 个会话的同步长 POST 在宿主桥超时后假报错、服务端却继续跑完（真实事故）。
+  // 这里钉住修复形状：短 POST 建 job → 轮询 → 只有 job.done 才收尾。
+  assert.match(source, /async: true,/, '创建导入请求必须带 async:true 走后台 job')
+  assert.match(source, /postJson\("\/api-import\/import\/progress", \{ jobId \}\)/, '轮询短请求拿进度')
+  assert.match(source, /if \(kind === "disconnected"\)/, '连续轮询失败只进 disconnected 分支')
+  assert.match(source, /kind === "disconnected"[\s\S]{0,300}保留 localStorage/, 'disconnected 明确保留恢复信息，不进终态清理')
+  assert.match(source, /error\.import\.pending/, '轮询失败用「可能仍在后台」文案，不再一口咬定失败')
+  assert.match(source, /if \(kind === "running"\)/, '未完成就继续轮询')
+  assert.match(source, /if \(d\.error\) return "failed"/, '只有 job 自己报 error 才是真失败')
+})
+
+test('面板重开接上未完成的后台导入：jobId+items 持久化 + 挂载时续轮询', () => {
+  // 上次导入没跑完就关掉/切走面板：回来时应按持久化的 jobId 续上，而不是一片空白。
+  assert.match(source, /const IMPORT_JOB_KEY = "chat-import\.activeImportJob"/, '持久化键')
+  assert.match(source, /saveImportJob\(jobId, items, opts\)/, '创建 job 后记住 jobId + 会话清单 + 选项')
+  assert.match(source, /const saved = loadImportJob\(\)/, '挂载时读回未完成的 job')
+  assert.match(source, /pollImportJob\(saved\.jobId, 0, saved\.items, \{ \.\.\.saved\.opts, reconnect: true, signal: controller\.signal \}/, '重连用存下的 items/opts/信号续轮询')
+  // 重连的 items/opts 还原后走完整 finishImport：Toast 的「仍然导入」force 动作可重建
+  assert.match(source, /finishImport\(d\.output, items, \{ \.\.\.options, keepSelection: !!options\.reconnect \}\)/, '重连完成走完整收尾（含 force 动作），但保留当前选择')
+  assert.match(source, /if \(!keepSelection\) setSelected\(new Map\(\)\)/, '重连不清用户当前选择')
+  assert.match(source, /clearImportJob\(\)/, '完成/失败后清掉持久化键')
+})
+
+test('导入 job 持久化：save/load 往返、旧格式兼容、坏数据丢弃', () => {
+  // 从 bundle 切出常量 + 三个函数，注入假 localStorage 直接跑真逻辑
+  const start = source.indexOf('const IMPORT_JOB_KEY = "chat-import.activeImportJob";')
+  assert.notEqual(start, -1, '缺少 IMPORT_JOB_KEY')
+  const clearAt = source.indexOf('function clearImportJob(', start)
+  const end = source.indexOf('\n    }', clearAt) + '\n    }'.length
+  const code = source.slice(start, end)
+  const store = new Map()
+  const fakeWindow = {
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    },
+  }
+  const fns = new Function('window', code + '\nreturn { saveImportJob, loadImportJob, clearImportJob };')(fakeWindow)
+
+  const items = [{ source: 'claude-code', sourcePath: '/p/a', sessionId: 's1' }]
+  const opts = { force: true, archiveSources: false, workspace: { id: 'w1', name: 'Proj', path: '/ignored' } }
+  fns.saveImportJob('import-7-abc', items, opts)
+  const loaded = fns.loadImportJob()
+  assert.equal(loaded.jobId, 'import-7-abc')
+  assert.deepEqual(loaded.items, items, 'items 原样往返（重连时据此重建 force 动作）')
+  assert.deepEqual(loaded.opts, { force: true, archiveSources: false, workspace: { id: 'w1', name: 'Proj' } }, 'opts 只留 id/name')
+
+  // 旧格式：纯 jobId 字符串仍能读（没有 items → 不重建 Toast 动作，但不丢重连本身）
+  store.set('chat-import.activeImportJob', 'import-2-def')
+  const legacy = fns.loadImportJob()
+  assert.equal(legacy.jobId, 'import-2-def')
+  assert.deepEqual(legacy.items, [])
+
+  // 坏数据：丢弃而不是把垃圾当 jobId 去请求
+  store.set('chat-import.activeImportJob', '{not json')
+  assert.equal(fns.loadImportJob(), null)
+  store.set('chat-import.activeImportJob', JSON.stringify({ jobId: '' }))
+  assert.equal(fns.loadImportJob(), null)
+
+  fns.clearImportJob()
+  assert.equal(fns.loadImportJob(), null)
+})
