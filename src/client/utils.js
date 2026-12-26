@@ -250,11 +250,16 @@
     // ok === true；error = 服务端给的 error 文本（没有为 null，调用方各自套兜底文案）；status =
     // HTTP 状态码。请求本身失败（网络中断 / 连接被拒 / 读响应体中断）照常 reject，由调用方
     // 按各自口径报错（errorText 取可读消息）。
-    async function postJson(path, body, parse = readJson) {
+    // 第 4 参 signal（可选）：透传给 fetch，abort 时 fetch 立即以 AbortError reject——
+    // 只加尾参，既有 (path, body, parse) 三参调用契约不变。注意：并非所有请求都该挂
+    // signal——服务端可能已接受请求的「创建型」POST 不能用它中断（中断就丢了 jobId），
+    // 只用于可安全放弃的轮询/查询请求（见 discovery.js 的 pollImportJob）。
+    async function postJson(path, body, parse = readJson, signal = undefined) {
       const resp = await fetch(path, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body === undefined ? {} : body),
+        ...(signal ? { signal } : {}),
       });
       const data = await parse(resp);
       return {

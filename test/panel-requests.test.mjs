@@ -74,6 +74,32 @@ test('postJson：可换解析器（扫描走 Worker 解析 parsePanelResponse）
     '扫描轮询仍走 Worker 解析')
 })
 
+test('postJson：第 4 参 signal 透传给 fetch，abort 真正中断 pending fetch 并传播 AbortError', async () => {
+  const calls = []
+  // 仿真实 fetch：pending 请求监听 signal，abort 时以 AbortError reject
+  const fakeFetch = (path, init) => new Promise((resolve, reject) => {
+    calls.push({ path, init })
+    const onAbort = () => reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }))
+    if (init.signal && init.signal.aborted) onAbort()
+    else if (init.signal) init.signal.addEventListener('abort', onAbort, { once: true })
+    else resolve(fakeResponse(200, JSON.stringify({ ok: true })))
+  })
+  const postJson = makePostJson(fakeFetch)
+  const controller = new globalThis.AbortController()
+  const pending = postJson('/api-import/import/progress', { jobId: 'import-1' }, undefined, controller.signal)
+  // 先确认 signal 已到达 fetch 层（不是只挂在外层 Promise 上）
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].init.signal, controller.signal, 'signal 必须透传给 fetch')
+  assert.equal(calls[0].init.method, 'POST')
+  assert.equal(calls[0].init.body, '{"jobId":"import-1"}')
+  controller.abort()
+  await assert.rejects(pending, (err) => err && err.name === 'AbortError', 'AbortError 原样传播，不得被吞成普通错误')
+  // 无 signal 时行为与旧版一致（三参契约不破）
+  const ok = await postJson('/p', { a: 1 }, async (r) => ({ ok: true, status: r.status }))
+  assert.equal(ok.data.status, 200)
+  assert.equal(calls[1].init.signal, undefined)
+})
+
 test('历史面板三个动作共用 runAction：结束后解除忙碌并关闭确认框（含清理上传暂存）', () => {
   const panel = topLevel('function HistoryPanel() {', '\n    }')
   const run = panel.slice(panel.indexOf('const runAction = async (path, body, onDone) => {'))
