@@ -79,6 +79,7 @@
     <td align="center" width="20%"><a href="https://github.com/CherryHQ/cherry-studio"><img src="./assets/agents/cherrystudio.svg" width="56" height="56" alt="Cherry Studio" /><br /><b>Cherry Studio</b></a></td>
     <td align="center" width="20%"><a href="https://today.ai"><img src="./assets/agents/today.svg" width="56" height="56" alt="Today" /><br /><b>Today</b></a></td>
     <td align="center" width="20%"><a href="https://www.autoclaw.cn/"><img src="./assets/agents/autoclaw.svg" width="56" height="56" alt="AutoClaw" /><br /><b>AutoClaw</b></a></td>
+    <td align="center" width="20%"><a href="#使用"><img src="./assets/agents/officeace.svg" width="56" height="56" alt="OfficeAce" /><br /><b>OfficeAce</b></a></td>
   </tr>
 </table>
 
