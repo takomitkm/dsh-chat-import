@@ -343,4 +343,4 @@ dsh web 的左侧栏底部只有一个「导入会话」入口：**导入会话*
 
 `format: "autoclaw"` 读取 AutoClaw（zwork）`<userData>/accounts/<account>/runtime/runtime.sqlite`；按账户隔离，单账户库损坏不会拖垮其余账户。
 `format: "officeace"` 读取 OfficeAce 的 `conversation-events/<sha256(threadId)>/<lo>-<hi>.json` 事件分片与同级 `storage.sqlite` 元数据（标题、cwd、时间）；可传便携安装 `data` 根、`~/.office-claw/runtime/data`、线程目录或单个分片文件。
-`format: "joyclaw"` 读取 `%APPDATA%/JoyClaw/state/agents` 下的 JoyClaw pi-family v3 会话 JSONL（含 `sessions.json` 标题索引）；JoyClaw 与 OpenClaw 是不同产品，按路径区分（JoyClaw 路径独占）。
+`format: "joyclaw"` 读取 `%APPDATA%/JoyClaw/state/agents`（macOS 为 `~/Library/Application Support/JoyClaw/state/agents`）下的 JoyClaw pi-family v3 会话 JSONL（含 `sessions.json` 标题索引）；JoyClaw 与 OpenClaw 是不同产品，按路径区分（JoyClaw 路径独占）。
