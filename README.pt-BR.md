@@ -79,6 +79,7 @@
     <td align="center" width="20%"><a href="https://today.ai"><img src="./assets/agents/today.svg" width="56" height="56" alt="Today" /><br /><b>Today</b></a></td>
     <td align="center" width="20%"><a href="https://www.autoclaw.cn/"><img src="./assets/agents/autoclaw.svg" width="56" height="56" alt="AutoClaw" /><br /><b>AutoClaw</b></a></td>
     <td align="center" width="20%"><a href="#usage"><img src="./assets/agents/officeace.svg" width="56" height="56" alt="OfficeAce" /><br /><b>OfficeAce</b></a></td>
+    <td align="center" width="20%"><a href="docs/IMPORT-GUIDE.md"><img src="./assets/agents/joyclaw.svg" width="56" height="56" alt="JoyClaw" /><br /><b>JoyClaw</b></a></td>
   </tr>
 </table>
 

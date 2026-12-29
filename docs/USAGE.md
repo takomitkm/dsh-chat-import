@@ -320,3 +320,4 @@ The Settings → Session Import section exposes two toggles, read/written throug
 
 `format: "autoclaw"` reads AutoClaw (zwork) `runtime.sqlite` under `<userData>/accounts/<account>/runtime`; each account is isolated so one corrupt database does not block the others.
 `format: "officeace"` reads OfficeAce's `conversation-events/<sha256(threadId)>/<lo>-<hi>.json` event shards and the sibling `storage.sqlite` metadata (title, cwd, timestamps); it accepts a portable install `data` root, `~/.office-claw/runtime/data`, a thread directory or a single shard file.
+`format: "joyclaw"` reads JoyClaw's pi-family v3 session JSONL under `%APPDATA%/JoyClaw/state/agents` (plus the `sessions.json` title index); JoyClaw and OpenClaw are different products, distinguished by path (the JoyClaw path is claimed exclusively).
