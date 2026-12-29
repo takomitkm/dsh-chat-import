@@ -126,9 +126,11 @@ export interface ImportChatOptions extends ImportOptions {
   compacted?: boolean
   /** 仅 chatgpt：'main'（默认）只重建主线程；'all' 枚举全部分支会话。 */
   branch?: 'main' | 'all'
-  /** 仅一库多会话来源（opencode / opencowork / mimocode / kilocode / teleagent / trae / trae-cn / doubao / today / zcode / goose / zed / crush / qwen / autoclaw）：只导入指定源会话 id（缺省导入全部）。 */  sessionIds?: string[]
+  /** 仅一库多会话来源（opencode / opencowork / mimocode / kilocode / teleagent / trae / trae-cn / doubao / today / zcode / goose / zed / crush / qwen / autoclaw）：只导入指定源会话 id（缺省导入全部）。 */
   sessionIds?: string[]
-  /** 仅压缩感知来源（claude / cline / codex / continue / copilot-cli / crush / grokbuild / joyclaw / kimi / mimocode / kilocode / opencode / pi / omp / qoder / teleagent / zcode / zed）：true 时导入全量历史并**不发**压缩检查点（模型看到全量）；默认 false 尊重压缩（日志保全量、模型只见摘要 + 压缩点之后）。omp 另受该开关影响：false 时按 reset_boundary（/clear）切掉清空点之前的内容。该开关进参数指纹，换值须重导。名单与 `import_chat` 的描述串同源（由 spec.fullHistory 派生）。 */  fullHistory?: boolean
+  sessionIds?: string[]
+  /** 仅压缩感知来源（autoclaw / claude / cline / codex / continue / copilot-cli / crush / grokbuild / joyclaw / kimi / mimocode / kilocode / opencode / pi / omp / qoder / teleagent / zcode / zed）：true 时导入全量历史并**不发**压缩检查点（模型看到全量）；默认 false 尊重压缩（日志保全量、模型只见摘要 + 压缩点之后）。omp 另受该开关影响：false 时按 reset_boundary（/clear）切掉清空点之前的内容。该开关进参数指纹，换值须重导。名单与 `import_chat` 的描述串同源（由 spec.fullHistory 派生）。 */
+  fullHistory?: boolean
   /** 仅 claude：true 时把结构化 toolUseResult sidecar（编辑 diff、问答、退出码等）以文本并入工具结果。进参数指纹，换值须 force。 */
   includeToolUseResult?: boolean
   /** 仅 hermes：'tail' 只导 lineage 链尾（叶子会话）。 */
@@ -675,7 +677,7 @@ export type ScanFormat =
   | 'claude' | 'codex' | 'cursor' | 'gemini' | 'antigravity' | 'reasonix' | 'opencode' | 'opencowork' | 'mimocode'
   | 'zcode' | 'grokbuild' | 'openclaw' | 'joyclaw' | 'jcode' | 'pi' | 'omp' | 'hermes' | 'kimi' | 'kilocode' | 'qoder'
   | 'chatgpt' | 'workbuddy' | 'codebuddy' | 'qwen' | 'continue' | 'cline' | 'goose' | 'dsh4' | 'zed'
-  | 'crush' | 'teleagent' | 'trae' | 'trae-cn' | 'doubao' | 'today' | 'vibe' | 'codearts' | 'dsh' | 'copilot-vscode' | 'copilot-cli' | 'cherrystudio' | 'autoclaw'
+  | 'crush' | 'teleagent' | 'trae' | 'trae-cn' | 'doubao' | 'today' | 'vibe' | 'codearts' | 'dsh' | 'copilot-vscode' | 'copilot-cli' | 'cherrystudio' | 'officeace' | 'autoclaw'
 
 export type ImportStatusLabel = 'imported' | 'partial' | 'not-imported' | 'archived'
 

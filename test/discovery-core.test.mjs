@@ -363,8 +363,8 @@ test('layoutProject：各源目录布局 → 项目名', () => {
   }
 })
 
-test('FORMATS 与工具 schema enum 一致（40 种）', () => {
-  assert.equal(FORMATS.length, 40)
+test('FORMATS 与工具 schema enum 一致（43 种）', () => {
+  assert.equal(FORMATS.length, 43)
   // dsh / dsh4 是同一份会话目录的两个日志代次桶（V0–V3 / V4+），来源列表因此能分别只看
   assert.deepEqual([...FORMATS].sort(), ['antigravity', 'autoclaw', 'chatgpt', 'cherrystudio', 'claude', 'cline', 'codearts', 'codebuddy', 'codex', 'continue', 'copilot-cli', 'copilot-vscode', 'crush', 'cursor', 'doubao', 'dsh', 'dsh4', 'gemini', 'goose', 'grokbuild', 'hermes', 'jcode', 'joyclaw', 'kilocode', 'kimi', 'mimocode', 'officeace', 'omp', 'openclaw', 'opencode', 'opencowork', 'pi', 'qoder', 'qwen', 'reasonix', 'teleagent', 'today', 'trae', 'trae-cn', 'vibe', 'workbuddy', 'zcode', 'zed'])
 })
